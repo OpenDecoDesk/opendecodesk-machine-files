@@ -73,12 +73,28 @@ class AppTests(unittest.TestCase):
         for n in ("LOGO.DST", "CAP.dsb", "readme.txt"):
             with open(os.path.join(self.folder, n), "wb") as fh:
                 fh.write(b"x" * 1500)
+        # CAP is the newer, so the folder's default order (newest first) is CAP, LOGO.
+        os.utime(os.path.join(self.folder, "CAP.dsb"), (1_700_000_100, 1_700_000_100))
+        os.utime(os.path.join(self.folder, "LOGO.DST"), (1_700_000_000, 1_700_000_000))
         self.settings_file = os.path.join(self.tmp.name, "settings.json")
         self.root = _ROOT
         self.apps = []
         self.hide_window()
+        self.block_dialogs()
+
+    def block_dialogs(self):
+        """No test may open a real message box: it would sit waiting for someone to click it. A test
+        that cares about one mocks it again; one that doesn't expect any fails if it gets one."""
+        from machine_files import app as app_mod
+        self.dialogs = []
+        for name in ("showinfo", "showwarning", "showerror", "askyesno"):
+            patch = mock.patch.object(app_mod.messagebox, name,
+                                      side_effect=lambda *a, _n=name, **k: self.dialogs.append((_n, a)))
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def tearDown(self):
+        self.assertEqual(self.dialogs, [], "a message box the test didn't expect")
         self.close_window()
         self.tmp.cleanup()
 
@@ -129,8 +145,8 @@ class AppTests(unittest.TestCase):
         app = self.make(fake)
         self.assertEqual(list(app.machine_combo["values"]),
                          ["1201plus — 10.0.0.5", "1501ultra — 10.0.0.9"])
-        self.assertEqual([app.machine_tree.item(i)["values"] for i in app.machine_tree.get_children()],
-                         [[2, "OLD"], [4, "LOGO"]])
+        self.assertEqual([app.machine_tree.item(i)["values"][:2] for i in app.machine_tree.get_children()],
+                         [[4, "LOGO"], [2, "OLD"]])
         # No folder yet: nothing can come from the machine; nothing in the folder to send.
         self.assertFalse(self.enabled(app.btn_all_from))
         self.assertFalse(self.enabled(app.btn_all_to))
@@ -264,6 +280,7 @@ class AppTests(unittest.TestCase):
 
     def test_folder_watcher_picks_up_new_and_removed_files(self):
         app = self.make(FakeMachines([MACHINE_A]), watch_ms=0)  # watcher driven by hand below
+        app.sort_by(app.local_tree, "name")
         app.folder_var.set(self.folder)
         app.load_folder()
         self.assertEqual(self.names_shown(app), ["CAP.dsb", "LOGO.DST"])
@@ -377,8 +394,7 @@ class AppTests(unittest.TestCase):
         app.folder_var.set(self.folder)
         app.load_folder()
         app.local_tree.selection_set([str(app.local_files.index("REAL.DST"))])
-        with mock.patch.object(self.app_mod.messagebox, "askyesno", return_value=True), \
-                mock.patch.object(self.app_mod.messagebox, "showwarning") as warn:
+        with mock.patch.object(self.app_mod.messagebox, "showwarning") as warn:
             app.copy_selected_to_machine()
             self.settle(app)
         self.assertFalse(warn.called)
@@ -397,8 +413,7 @@ class AppTests(unittest.TestCase):
         app.folder_var.set(self.folder)
         app.load_folder()
         app.local_tree.selection_set([str(app.local_files.index("REAL.DST"))])
-        with mock.patch.object(self.app_mod.messagebox, "askyesno", return_value=True), \
-                mock.patch.object(self.app_mod.messagebox, "showwarning") as warn:
+        with mock.patch.object(self.app_mod.messagebox, "showwarning") as warn:
             app.copy_selected_to_machine()
             self.settle(app)
         self.assertTrue(warn.called)
@@ -413,8 +428,7 @@ class AppTests(unittest.TestCase):
         self.assertFalse(app.verify_var.get())
         app.folder_var.set(self.folder)
         app.load_folder()
-        with mock.patch.object(self.app_mod.messagebox, "askyesno", return_value=True), \
-                mock.patch.object(self.app_mod.messagebox, "showwarning"):
+        with mock.patch.object(self.app_mod.messagebox, "showwarning"):
             app.copy_all_to_machine()
             self.settle(app)
         self.assertEqual(fake.stored_reads, 0)
@@ -489,12 +503,13 @@ class AppTests(unittest.TestCase):
         app = self.make(fake)
         app.folder_var.set(self.folder)
         app.load_folder()
-        with mock.patch.object(self.app_mod.messagebox, "askyesno", return_value=True) as ask, \
+        with mock.patch.object(self.app_mod.messagebox, "askyesno") as ask, \
                 mock.patch.object(self.app_mod.messagebox, "showwarning"), \
                 mock.patch.object(self.app_mod.messagebox, "showerror"):
             app.copy_all_to_machine()
             self.settle(app)
-        self.assertIn("1 already on the machine", ask.call_args[0][1])
+        self.assertFalse(ask.called, "copying doesn't ask first")
+        self.assertIn("1 already there, skipped", app.status_var.get())
         self.assertEqual([s[1] for s in fake.sent], ["CAP.dsb"])
         self.assertEqual(len(app.machine_rows), 2)  # re-read after sending
         self.assertIn("Copied 1 file", app.status_var.get())
@@ -543,6 +558,178 @@ class AppTests(unittest.TestCase):
             self.settle(app)
         self.assertIn("refused to send", err.call_args[0][1])
         self.assertEqual(sorted(os.listdir(self.folder)), ["CAP.dsb", "LOGO.DST", "readme.txt"])
+
+    def shown(self, tree):
+        return [(tree.item(i)["text"], [str(v) for v in tree.item(i)["values"]])
+                for i in tree.get_children() if i.isdigit()]
+
+    def test_folder_list_columns_and_sorting(self):
+        with open(os.path.join(self.folder, "BIG.DST"), "wb") as fh:
+            fh.write(b"x" * 5120)
+        os.utime(os.path.join(self.folder, "BIG.DST"), (1_600_000_000, 1_600_000_000))
+        app = self.make(FakeMachines([MACHINE_A]), watch_ms=0)
+        app.folder_var.set(self.folder)
+        app.load_folder()
+        tree = app.local_tree
+        self.assertEqual(app.local_files, ["CAP.dsb", "LOGO.DST", "BIG.DST"], "newest first by default")
+        self.assertEqual(tree.heading("modified")["text"], "Modified ▼")
+        self.assertRegex(self.shown(tree)[0][1][0], r"^2023-11-1\d \d\d:\d\d$")
+        self.assertEqual(self.shown(tree)[2][1][1], "5.0")
+        tree.selection_set("2")  # BIG.DST
+        app.sort_by(tree, "size")
+        self.assertEqual(app.local_files[0], "BIG.DST", "biggest first")
+        self.assertEqual(app._selected(tree, app.local_files), ["BIG.DST"], "the selection follows the file")
+        app.sort_by(tree, "name")
+        self.assertEqual(app.local_files, ["BIG.DST", "CAP.dsb", "LOGO.DST"])
+        app.sort_by(tree, "name")
+        self.assertEqual(app.local_files, ["LOGO.DST", "CAP.dsb", "BIG.DST"])
+        self.assertEqual((tree.heading("#0")["text"], tree.heading("modified")["text"]), ("Name ▼", "Modified"))
+
+    def test_machine_list_columns_and_sorting_are_remembered(self):
+        fake = FakeMachines([MACHINE_A])
+        fake.files[MACHINE_A["ip"]] = [{"name": "zeta.001", "size": 2048, "modified": "2026-03-01 10:00:00"},
+                                       {"name": "Alpha.002", "size": 10240, "modified": "2026-01-01 09:30:00"},
+                                       {"name": "mid.003", "size": None, "modified": None}]
+        app = self.make(fake, watch_ms=0)
+        names = lambda a: [r["name"] for r in a.machine_rows]
+        self.assertEqual(names(app), ["Alpha", "mid", "zeta"], "by name by default")
+        self.assertEqual([str(v) for v in app.machine_tree.item("0")["values"]],
+                         ["2", "Alpha", "2026-01-01 09:30", "10.0"])
+        app.machine_tree.selection_set("0")
+        app.sort_by(app.machine_tree, "modified")
+        self.assertEqual(names(app), ["zeta", "Alpha", "mid"], "newest first, no date last")
+        self.assertEqual([r["name"] for r in app._selected(app.machine_tree, app.machine_rows)], ["Alpha"])
+        app.sort_by(app.machine_tree, "slot")
+        self.assertEqual(names(app), ["zeta", "Alpha", "mid"])
+        app.sort_by(app.machine_tree, "size")
+        app.sort_by(app.machine_tree, "size")
+        self.assertEqual(names(app), ["zeta", "Alpha", "mid"], "smallest first, no size still last")
+        app.sort_by(app.local_tree, "size")
+        self.close_window()
+
+        self.hide_window()
+        app2 = self.make(fake, watch_ms=0)
+        self.assertEqual(app2.settings["machineSort"], {"column": "size", "descending": False})
+        self.assertEqual(app2.settings["localSort"], {"column": "size", "descending": True})
+        self.assertEqual(app2.machine_tree.heading("size")["text"], "Size (KB) ▲")
+        self.assertEqual(app2.local_tree.heading("size")["text"], "Size (KB) ▼")
+        self.assertEqual(names(app2), ["zeta", "Alpha", "mid"])
+
+    def test_one_selected_design_is_pictured_above_the_buttons(self):
+        from tests.designs import SAMPLE, make_dst
+        with open(os.path.join(self.folder, "REAL.DST"), "wb") as fh:
+            fh.write(make_dst(SAMPLE))
+        os.makedirs(os.path.join(self.folder, "Caps"))
+        app = self.make(FakeMachines([MACHINE_A]), watch_ms=0)
+        app.folder_var.set(self.folder)
+        app.load_folder()
+        tree = app.local_tree
+        shown = lambda: app.preview_box.winfo_manager() == "grid"
+        pick = lambda *iids: (tree.selection_set(list(iids)), self.root.update())
+        real = str(app.local_files.index("REAL.DST"))
+        self.assertFalse(shown())
+        self.assertLess(int(app.preview_box.grid_info().get("row", 1)),
+                        int(app.btn_all_from.grid_info()["row"]))
+        pick(real)
+        self.assertTrue(shown())
+        self.assertLess(int(app.preview_box.grid_info()["row"]), int(app.btn_all_from.grid_info()["row"]))
+        self.assertTrue(app.preview_canvas.find_all())
+        self.assertIn("stitches", app.preview_var.get())
+        pick(str(app.local_files.index("CAP.dsb")))  # not really a design
+        self.assertTrue(shown())
+        self.assertEqual(app.preview_var.get(), "No stitches found.")
+        pick("0", "1")
+        self.assertFalse(shown(), "two files: no picture")
+        pick("dir:Caps")
+        self.assertFalse(shown(), "a folder: no picture")
+        pick(real)
+        os.remove(os.path.join(self.folder, "REAL.DST"))
+        app.refresh_folder()
+        self.root.update()
+        self.assertFalse(shown(), "the file went away")
+
+    @unittest.skipIf(HAVE_TK and tk.TkVersion < 8.6, "old Tk (8.5) can't show a window reliably")
+    def test_the_folder_list_keeps_its_width(self):
+        from tests.designs import SAMPLE, make_dst
+        with open(os.path.join(self.folder, "A VERY LONG DESIGN NAME " * 4 + ".DST"), "wb") as fh:
+            fh.write(make_dst(SAMPLE))
+        app = self.make(FakeMachines([MACHINE_A]), watch_ms=0)
+        app.folder_var.set(self.folder)
+        app.load_folder()
+        frame = app.local_tree.master
+
+        def width():
+            for _ in range(5):
+                self.root.update()
+                time.sleep(0.02)
+            return frame.winfo_width(), app.machine_tree.master.winfo_x()
+
+        before = width()
+        app.status("Copied 12 file(s) to the machine. " * 12)
+        self.assertEqual(width(), before, "a long status message")
+        app.local_tree.selection_set("0")
+        self.assertEqual(width(), before, "the picture appearing")
+        with mock.patch.object(self.app_mod.messagebox, "showwarning") as warn:  # the fakes can't be verified
+            app.copy_all_to_machine()
+            self.settle(app)
+        self.assertTrue(warn.called)
+        self.assertEqual(width(), before, "after a copy")
+
+    def test_update_button_appears_and_installs(self):
+        calls = []
+
+        class Updater:
+            def check(self, version):
+                return {"version": "2026.12.05.01"} if version == "2026.11.01.01" else None
+
+            def install(self, info, progress):
+                calls.append("install")
+                return "/new/app", True
+
+            def launch(self, path):
+                calls.append(("launch", path))
+
+        app = self.make(FakeMachines([MACHINE_A]), watch_ms=0, updater=Updater(), version="2026.11.01.01")
+        app._checker.join(5)
+        self.settle(app)
+        time.sleep(0.1)
+        self.root.update()
+        self.assertEqual(app.update_btn.winfo_manager(), "grid")
+        self.assertEqual(app.update_btn.cget("text"), "Update to 2026.12.05.01")
+        with mock.patch.object(app, "quit", side_effect=lambda: calls.append("quit")):
+            app.update_btn.invoke()
+            self.settle(app)
+        self.assertEqual(calls, ["install", ("launch", "/new/app"), "quit"])
+
+    def test_no_update_button_without_a_newer_release_or_internet(self):
+        class Offline:
+            def check(self, version):
+                raise OSError("no internet")
+
+        for kw in ({}, {"updater": Offline()}):
+            app = self.make(FakeMachines([MACHINE_A]), watch_ms=0, **kw)
+            app._checker.join(5)
+            self.root.update()
+            self.assertEqual(app.update_btn.winfo_manager(), "")
+            self.close_window()
+            self.hide_window()
+
+    def test_a_failed_update_leaves_the_app_open(self):
+        class Updater:
+            def check(self, version):
+                return None
+
+            def install(self, info, progress):
+                raise RuntimeError("The download didn't match")
+
+        app = self.make(FakeMachines([MACHINE_A]), watch_ms=0, updater=Updater())
+        app._offer_update({"version": "2026.12.05.01"})
+        with mock.patch.object(self.app_mod.messagebox, "showerror") as err, mock.patch.object(app, "quit") as quit_:
+            app.update_btn.invoke()
+            self.settle(app)
+        self.assertIn("didn't match", err.call_args[0][1])
+        self.assertFalse(quit_.called)
+        self.assertTrue(self.enabled(app.update_btn), "can be tried again")
 
     def test_remembers_folder_and_machine_by_mac(self):
         fake = FakeMachines([MACHINE_A, MACHINE_B])

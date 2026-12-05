@@ -419,6 +419,8 @@ def list_machine_dir(machine_ip, machine_port=TCP_PORT):
         files = [{"name": f.get("name", ""), "size": f.get("size"), "modified": f.get("date")}
                  for f in parsed.get("files", [])]
         log.info("list: %s has %d file(s) (%d page(s))", machine_ip, len(files), len(chunks))
+        if parsed.get("files"):  # so a diagnostics file shows the form the machine gives sizes and dates in
+            log.info("list: first entry as sent: %r", parsed["files"][0])
         return files
     except OSError as e:
         log.warning("list: connection to %s lost: %s", machine_ip, e)

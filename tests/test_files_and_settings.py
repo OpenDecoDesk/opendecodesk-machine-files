@@ -160,13 +160,61 @@ class PresenceTests(unittest.TestCase):
             self.assertEqual(fl.free_local_path(d, "NEW", ".DST"), os.path.join(d, "NEW.DST"))
 
 
+class SizeDateAndSortTests(unittest.TestCase):
+    def test_sizes_in_kb(self):
+        self.assertEqual([fl.format_kb(v) for v in (0, 512, 1536, "2048", 5_000_000, None, "?")],
+                         ["0.0", "0.5", "1.5", "2.0", "4,882.8", "", ""])
+
+    def test_dates_in_the_forms_a_listing_might_use(self):
+        for value in ("2026-10-01 14:30:05", "2026/10/01 14:30", "2026-10-01T14:30:05", "20261001143005"):
+            self.assertEqual(fl.format_modified(value), "2026-10-01 14:30", value)
+        self.assertEqual(fl.format_modified("2026-1-5"), "2026-01-05")
+        self.assertRegex(fl.format_modified(1_700_000_000), r"^2023-11-1\d \d\d:\d\d$")
+        self.assertRegex(fl.format_modified("1700000000"), r"^2023-11-1\d ")
+        self.assertEqual(fl.format_modified("yesterday"), "yesterday", "unknown forms are shown as they came")
+        self.assertEqual(fl.format_modified("2026-13-45"), "2026-13-45")
+        self.assertEqual(fl.format_modified(None), "")
+
+    def test_sort_rows(self):
+        rows = [{"name": "b", "size": 10, "modified": "2026-01-02"}, {"name": "C", "size": 9, "modified": None},
+                {"name": "a", "size": None, "modified": "2026-01-03"}]
+        order = lambda *a: "".join(r["name"] for r in fl.sort_rows(rows, *a))
+        self.assertEqual((order("name"), order("name", True)), ("abC", "Cba"))
+        self.assertEqual((order("size"), order("size", True)), ("Cba", "bCa"))
+        self.assertEqual((order("modified"), order("modified", True)), ("baC", "abC"))
+
+    def test_design_details(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "A.DST"), "wb") as fh:
+                fh.write(b"x" * 10)
+            os.utime(os.path.join(d, "A.DST"), (1_700_000_000, 1_700_000_000))
+            self.assertEqual(fl.design_details(d), [{"name": "A.DST", "size": 10, "modified": 1_700_000_000}])
+
+
+class DrawingTests(unittest.TestCase):
+    def test_lines_break_at_jumps_and_colour_changes_and_fit_the_box(self):
+        from machine_files import preview, stitches
+        from tests.designs import SAMPLE, make_dsb, make_dst
+        for data, name in ((make_dst(SAMPLE), "a.dst"), (make_dsb(SAMPLE), "a.dsb")):
+            design = stitches.drawing(data, name)
+            self.assertEqual(sum(len(run) - 1 for _, run in design["lines"]), design["stitchCount"])
+            self.assertEqual(len({block for block, _ in design["lines"]}), design["colors"])
+            fitted = preview.fit(design["lines"], 190, 160)
+            self.assertTrue(fitted)
+            for _, flat in fitted:
+                self.assertGreaterEqual(len(flat), 4)
+        self.assertEqual(preview.fit([], 190, 160), [])
+
+
 class SettingsTests(unittest.TestCase):
     def test_round_trip(self):
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "nested", "settings.json")
             data = {"lastFolder": "/designs",
                     "lastMachine": {"mac": "AA:BB:CC:DD:EE:FF", "ip": "192.168.1.40", "model": "1501ultra"},
-                    "verifyAfterCopy": False, "saveAsDst": True}
+                    "verifyAfterCopy": False, "saveAsDst": True,
+                    "localSort": {"column": "size", "descending": False},
+                    "machineSort": {"column": "slot", "descending": True}}
             self.assertTrue(st.save(data, path))
             self.assertEqual(st.load(path), data)
 
@@ -178,7 +226,8 @@ class SettingsTests(unittest.TestCase):
                 fh.write("{not json")
             self.assertEqual(st.load(bad), st.defaults())
             with open(bad, "w") as fh:
-                json.dump({"lastFolder": 5, "lastMachine": {"mac": "x"}}, fh)
+                json.dump({"lastFolder": 5, "lastMachine": {"mac": "x"}, "localSort": {"column": "slot", "descending": True},
+                           "machineSort": {"column": "name", "descending": "yes"}}, fh)
             self.assertEqual(st.load(bad), st.defaults())
 
 

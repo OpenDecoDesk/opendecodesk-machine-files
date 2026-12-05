@@ -1,4 +1,4 @@
-"""Remembers the last folder and machine between runs, in a small JSON file in the user's
+"""Remembers the last folder, machine and list sorting between runs, in a small JSON file in the user's
 settings folder."""
 
 import json
@@ -6,6 +6,9 @@ import os
 import sys
 
 APP_DIR_NAME = "opendecodesk-machine-files"
+
+# Each list's sort: the setting's name -> the columns it can be sorted by.
+SORT_COLUMNS = {"localSort": ("name", "modified", "size"), "machineSort": ("slot", "name", "modified", "size")}
 
 
 def settings_path():
@@ -19,7 +22,9 @@ def settings_path():
 
 
 def defaults():
-    return {"lastFolder": "", "lastMachine": None, "verifyAfterCopy": True, "saveAsDst": False}
+    return {"lastFolder": "", "lastMachine": None, "verifyAfterCopy": True, "saveAsDst": False,
+            "localSort": {"column": "modified", "descending": True},
+            "machineSort": {"column": "name", "descending": False}}
 
 
 def load(path=None):
@@ -38,6 +43,10 @@ def load(path=None):
     for key in ("verifyAfterCopy", "saveAsDst"):
         if isinstance(saved.get(key), bool):
             out[key] = saved[key]
+    for key, columns in SORT_COLUMNS.items():
+        sort = saved.get(key)
+        if isinstance(sort, dict) and sort.get("column") in columns and isinstance(sort.get("descending"), bool):
+            out[key] = {"column": sort["column"], "descending": sort["descending"]}
     m = saved.get("lastMachine")
     if isinstance(m, dict) and isinstance(m.get("ip"), str):
         out["lastMachine"] = {k: str(m.get(k) or "") for k in ("mac", "ip", "model")}

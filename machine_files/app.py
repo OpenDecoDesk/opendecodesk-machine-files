@@ -1,4 +1,5 @@
-"""The window: a folder on the left, a machine on the right, four copy buttons between them."""
+"""The window: a folder on the left, a machine on the right, a design preview and four copy buttons
+between them."""
 
 import datetime
 import logging
@@ -13,26 +14,39 @@ from tkinter import font as tkfont
 from . import __version__
 from . import diagnostics
 from . import files as fl
+from . import preview
 from . import protocol
 from . import settings as st
 from . import stitches
+from . import update
 
 log = logging.getLogger("machine_files.app")
 
 APP_TITLE = "OpenDecoDesk Machine Files"
 NAVY, GREY = "#1F2A44", "#6B7280"  # the OpenDecoDesk header's text
 WATCH_MS = 2000  # how often the folder is checked for new, changed or removed files
+PREVIEW_W, PREVIEW_H = 190, 160  # the picture of the selected design
+MID_W = 200  # the middle column, so showing the picture doesn't move the lists
+HEADINGS = {"slot": "Slot", "name": "Name", "modified": "Modified", "size": "Size (KB)"}
+# The direction a column starts in when first clicked: newest and biggest first.
+DESCENDING_FIRST = ("modified", "size")
 
 
 class App:
-    def __init__(self, root, settings_file=None, scan_on_start=True, proto=protocol, watch_ms=WATCH_MS):
+    def __init__(self, root, settings_file=None, scan_on_start=True, proto=protocol, watch_ms=WATCH_MS,
+                 updater=update, version=None):
         self.root = root
         self.proto = proto
+        self.updater = updater
+        self.version = version or __version__
+        self.available = None       # the newer release, once one is found
         self.settings_file = settings_file
         self.settings = st.load(settings_file)
-        self.local_files = []       # names in the folder
+        self.local_files = []       # names in the folder, in the order shown
+        self._local_details = []    # [{name, size, modified}] for them
         self.machine_files = []     # the machine's raw listing [{name, size, modified}]
-        self.machine_rows = []      # [{slot, name, stored}] as shown
+        self.machine_rows = []      # [{slot, name, stored, size, modified}] as shown
+        self._previewed = None      # (path, size, modified) of the design pictured
         self.machines = []          # [{ip, mac, model, firmware, lastSeen?}]
         self.machine = None         # the one picked
         self.busy = False
@@ -41,8 +55,8 @@ class App:
         self._shown_folder = ""     # the folder the list shows (not what's half-typed in the box)
         self._watch_ms = watch_ms
 
-        root.title(f"{APP_TITLE} {__version__}")
-        root.minsize(760, 420)
+        root.title(f"{APP_TITLE} {self.version}")
+        root.minsize(1000, 560)
         self._build()
         self._poll_id = root.after(60, self._poll)
         self._watch_id = root.after(self._watch_ms, self._watch_folder) if self._watch_ms else None
@@ -53,6 +67,7 @@ class App:
             self.folder_var.set(folder)
             self.load_folder()
         self._update_buttons()
+        self.check_for_update()
         if scan_on_start:
             self.scan()
         elif self.settings.get("lastMachine"):
@@ -66,7 +81,7 @@ class App:
         outer.grid(row=2, column=0, sticky="nsew")
         self.root.columnconfigure(0, weight=1)
         self.root.rowconfigure(2, weight=1)
-        outer.columnconfigure(0, weight=1)
+        # The folder's list keeps its width whatever is in it; extra window width goes to the machine's.
         outer.columnconfigure(2, weight=1)
         outer.rowconfigure(1, weight=1)
 
@@ -86,36 +101,47 @@ class App:
         self.folder_refresh_btn.grid(row=0, column=2, padx=(4, 0))
         self._up_img = _up_icon(self.root)
 
-        self.local_tree = self._tree(outer, [], tree_column=("Name", 260))
+        self.local_tree = self._tree(outer, [("modified", 125, "w"), ("size", 70, "e")], tree_column=240,
+                                     sort_key="localSort")
         self.local_tree.master.grid(row=1, column=0, sticky="nsew")
         self.local_folders = []     # subfolders shown at the top of the left list
         self.local_tree.bind("<Double-1>", self._open_folder_row)
         self.local_tree.bind("<Return>", self._open_folder_row)
         self.local_tree.bind("<BackSpace>", lambda e: self.folder_up())
 
-        # Middle: the four copy buttons, stacked.
+        # Middle: the selected design's picture (when just one is selected) above the four copy buttons.
         mid = ttk.Frame(outer, padding=(10, 0))
         mid.grid(row=1, column=1, sticky="ns")
+        mid.columnconfigure(0, minsize=MID_W)
         mid.rowconfigure(0, weight=1)
-        mid.rowconfigure(7, weight=1)
+        mid.rowconfigure(8, weight=1)
+        self.preview_box = ttk.Frame(mid)
+        self.preview_canvas = tk.Canvas(self.preview_box, width=PREVIEW_W, height=PREVIEW_H, background="white",
+                                        highlightthickness=1, highlightbackground="#C7CBD1")
+        self.preview_canvas.grid(row=0, column=0)
+        self.preview_var = tk.StringVar()
+        ttk.Label(self.preview_box, textvariable=self.preview_var, foreground=GREY, justify="center",
+                  anchor="center", wraplength=PREVIEW_W).grid(row=1, column=0, sticky="ew", pady=(2, 0))
+        self.preview_box.grid(row=1, column=0, pady=(0, 6))
+        self.preview_box.grid_remove()
         self.btn_all_from = ttk.Button(mid, text="◀◀  Copy all", command=self.copy_all_from_machine)
         self.btn_sel_from = ttk.Button(mid, text="◀  Copy selected", command=self.copy_selected_from_machine)
         self.btn_sel_to = ttk.Button(mid, text="Copy selected  ▶", command=self.copy_selected_to_machine)
         self.btn_all_to = ttk.Button(mid, text="Copy all  ▶▶", command=self.copy_all_to_machine)
         for i, b in enumerate((self.btn_all_from, self.btn_sel_from, self.btn_sel_to, self.btn_all_to)):
-            b.grid(row=i + 1, column=0, sticky="ew", pady=4)
+            b.grid(row=i + 2, column=0, sticky="ew", pady=4)
         # Read each file back after copying and check it: to the machine, the same stitches (the machine
         # stores designs in its own format, so the bytes always change); from it, the same bytes.
         self.verify_var = tk.BooleanVar(value=bool(self.settings.get("verifyAfterCopy", True)))
         self.verify_chk = ttk.Checkbutton(mid, text="Verify after copy", variable=self.verify_var,
                                           command=self._verify_changed)
-        self.verify_chk.grid(row=5, column=0, sticky="w", pady=(10, 0))
+        self.verify_chk.grid(row=6, column=0, sticky="w", pady=(10, 0))
         # Files come off a machine in its own .DSB form; this saves them as .DST instead (same stitches,
         # each needle change or stop a colour change).
         self.dst_var = tk.BooleanVar(value=bool(self.settings.get("saveAsDst", False)))
         self.dst_chk = ttk.Checkbutton(mid, text="Save as .DST (from machine)", variable=self.dst_var,
                                        command=self._dst_changed)
-        self.dst_chk.grid(row=6, column=0, sticky="w", pady=(2, 0))
+        self.dst_chk.grid(row=7, column=0, sticky="w", pady=(2, 0))
 
         # Right: machine picker + rescan, then the machine's files (slot, name).
         top_right = ttk.Frame(outer)
@@ -128,17 +154,20 @@ class App:
         self.rescan_btn = ttk.Button(top_right, text="↻", width=3, command=self.scan)
         self.rescan_btn.grid(row=0, column=1, padx=(6, 0))
 
-        self.machine_tree = self._tree(outer, [("slot", "Slot", 60, "e"), ("name", "Name", 220, "w")])
+        self.machine_tree = self._tree(outer, [("slot", 55, "e"), ("name", 160, "w"), ("modified", 125, "w"),
+                                               ("size", 70, "e")], sort_key="machineSort")
         self.machine_tree.master.grid(row=1, column=2, sticky="nsew")
 
         self.status_var = tk.StringVar(value="")
-        ttk.Label(outer, textvariable=self.status_var, anchor="w").grid(
-            row=2, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        # width=1 and wrapping to the space it gets: a long message must not widen the folder's list.
+        self.status_label = ttk.Label(outer, textvariable=self.status_var, anchor="w", width=1)
+        self.status_label.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        self.status_label.bind("<Configure>", lambda e: e.widget.configure(wraplength=e.width))
         self.diag_btn = ttk.Button(outer, text="Save diagnostics…", command=self.save_diagnostics)
         self.diag_btn.grid(row=2, column=2, sticky="e", pady=(8, 0))
 
-        for tree in (self.local_tree, self.machine_tree):
-            tree.bind("<<TreeviewSelect>>", lambda e: self._update_buttons())
+        self.local_tree.bind("<<TreeviewSelect>>", lambda e: (self._update_buttons(), self._update_preview()))
+        self.machine_tree.bind("<<TreeviewSelect>>", lambda e: self._update_buttons())
 
     def _build_header(self):
         """The row at the top, the same in every OpenDecoDesk app: the mark, the app's name, its version."""
@@ -154,28 +183,59 @@ class App:
                             tkfont.Font(self.root, family=base["family"], size=base["size"])]
         ttk.Label(head, text="OpenDecoDesk", font=self._head_fonts[0], foreground=NAVY).grid(row=0, column=1)
         ttk.Label(head, text=" Machine Files", font=self._head_fonts[1], foreground=NAVY).grid(row=0, column=2)
-        self.version_label = ttk.Label(head, text=__version__, font=self._head_fonts[2], foreground=GREY)
+        self.version_label = ttk.Label(head, text=self.version, font=self._head_fonts[2], foreground=GREY)
         self.version_label.grid(row=0, column=3, padx=(12, 0))
+        # At the right-hand end, and only once a newer release has been found.
+        head.columnconfigure(4, weight=1)
+        self.update_btn = ttk.Button(head, command=self.install_update)
+        self.update_btn.grid(row=0, column=5, sticky="e")
+        self.update_btn.grid_remove()
 
-    def _tree(self, parent, columns, tree_column=None):
-        """A list with headings. `tree_column` (title, width) puts the first column in the tree column,
-        which can show an icon (the folder rows)."""
+    def _tree(self, parent, columns, sort_key, tree_column=None):
+        """A list whose headings sort it. `columns` are (key, width, anchor); `tree_column` (a width)
+        adds Name as the tree column, which can show an icon (the folder rows). `sort_key` is the
+        setting that holds this list's sort."""
         frame = ttk.Frame(parent)
         frame.columnconfigure(0, weight=1)
         frame.rowconfigure(0, weight=1)
         tree = ttk.Treeview(frame, columns=[c[0] for c in columns],
                             show="tree headings" if tree_column else "headings", selectmode="extended")
         if tree_column:
-            tree.heading("#0", text=tree_column[0], anchor="w")
-            tree.column("#0", width=tree_column[1], stretch=True)
-        for key, title, width, anchor in columns:
-            tree.heading(key, text=title, anchor=anchor)
+            tree.column("#0", width=tree_column, stretch=False)
+        for key, width, anchor in columns:
+            # Only a list without a tree column (the machine's) stretches, in its Name column.
             tree.column(key, width=width, anchor=anchor, stretch=(key == "name"))
+        tree.sort_key = sort_key
+        tree.sort_columns = ([("#0", "name", "w")] if tree_column else []) + [(k, k, a) for k, _, a in columns]
+        for column, key, _ in tree.sort_columns:
+            tree.heading(column, command=lambda t=tree, k=key: self.sort_by(t, k))
+        self._show_headings(tree)
         bar = ttk.Scrollbar(frame, orient="vertical", command=tree.yview)
         tree.configure(yscrollcommand=bar.set)
         tree.grid(row=0, column=0, sticky="nsew")
         bar.grid(row=0, column=1, sticky="ns")
         return tree
+
+    def _show_headings(self, tree):
+        """The headings' titles, with an arrow on the one the list is sorted by."""
+        sort = self.settings[tree.sort_key]
+        for column, key, anchor in tree.sort_columns:
+            arrow = (" ▼" if sort["descending"] else " ▲") if key == sort["column"] else ""
+            tree.heading(column, text=HEADINGS[key] + arrow, anchor=anchor)
+
+    def sort_by(self, tree, column):
+        """A heading was clicked: sort by that column, or turn the order round if it already is.
+        Remembered for next time; what was selected stays selected."""
+        sort = self.settings[tree.sort_key]
+        descending = not sort["descending"] if sort["column"] == column else column in DESCENDING_FIRST
+        self.settings[tree.sort_key] = {"column": column, "descending": descending}
+        self._save_settings()
+        self._show_headings(tree)
+        if tree is self.local_tree:
+            self._show_local(set(self._selected(tree, self.local_files)))
+        else:
+            keep = {r["stored"] for r in self._selected(tree, self.machine_rows)}
+            self._show_machine_files(self.machine_files, keep)
 
     # ---- background work -----------------------------------------------------------------
     def _run(self, work, done):
@@ -207,6 +267,8 @@ class App:
                 ev = self._events.get_nowait()
                 if ev[0] == "status":
                     self.status(ev[1])
+                elif ev[0] == "update":
+                    self._offer_update(ev[1])
                 else:
                     _, done, result, error = ev
                     worker, self._worker = getattr(self, "_worker", None), None
@@ -243,6 +305,58 @@ class App:
 
     def status(self, msg):
         self.status_var.set(msg)
+
+    # ---- updates ---------------------------------------------------------------------------
+    def check_for_update(self):
+        """Asks in the background whether there's a newer release; the window works meanwhile. A
+        failure (no internet) only goes in the log."""
+        events, updater, version = self._events, self.updater, self.version  # not the window: see _run
+
+        def target():
+            try:
+                found = updater.check(version)
+            except Exception as e:  # noqa: BLE001 — never worth interrupting anyone
+                log.info("update check failed: %s", e)
+                return
+            if found:
+                events.put(("update", found))
+
+        self._checker = threading.Thread(target=target, daemon=True)
+        self._checker.start()
+
+    def _offer_update(self, info):
+        self.available = info
+        self.update_btn.configure(text=f"Update to {info['version']}")
+        self.update_btn.grid()
+        self._update_buttons()
+
+    def install_update(self):
+        """The update button: download the newer release, put it in place and start it, then close."""
+        if self.busy or not self.available:
+            return
+        info, updater = self.available, self.updater
+        self.status(f"Downloading version {info['version']}…")
+
+        def done(result, error):
+            if error:
+                self._error("Update", error)
+                return
+            path, replaced = result
+            if not replaced:
+                messagebox.showinfo(APP_TITLE, "This copy couldn't be replaced where it is, so the new version "
+                                               f"is here:\n{path}\n\nUse that one from now on.", parent=self.root)
+            try:
+                updater.launch(path)
+            except RuntimeError as e:
+                self._error("Update", e)
+                return
+            self.root.after_idle(self.quit)
+
+        self._run(lambda progress: updater.install(info, progress), done)
+
+    def quit(self):
+        self.close()
+        self.root.destroy()
 
     # ---- diagnostics -----------------------------------------------------------------------
     def _state_report(self):
@@ -335,29 +449,61 @@ class App:
         it couldn't be read (the list is then empty)."""
         keep = set(self._selected(self.local_tree, self.local_files))
         ok = True
-        self.local_files, self.local_folders = [], []
+        self._local_details, self.local_folders = [], []
         if folder:
             try:
-                self.local_files = fl.list_design_files(folder)
+                self._local_details = fl.design_details(folder)
                 self.local_folders = fl.list_subfolders(folder)
             except OSError as e:
                 self.status(f"Can't read that folder: {e}")
+                self._local_details, self.local_folders = [], []
                 ok = False
         self._shown_folder = folder if ok else ""
         self._folder_sig = fl.folder_signature(folder) if folder and ok else None
+        self._show_local(keep)
+        return ok
+
+    def _show_local(self, keep):
+        """Fills the left list from what was last read, in the chosen order; `keep` names the files
+        to select."""
+        folder = self._shown_folder
+        sort = self.settings["localSort"]
+        rows = fl.sort_rows(self._local_details, sort["column"], sort["descending"])
+        self.local_files = [r["name"] for r in rows]
+        # Folders stay at the top, by name.
+        self.local_folders.sort(key=str.lower, reverse=sort["column"] == "name" and sort["descending"])
         tree = self.local_tree
         tree.delete(*tree.get_children())
-        if ok and folder and fl.parent_folder(folder):
+        if folder and fl.parent_folder(folder):
             tree.insert("", "end", iid="up", text="..", image=self._up_img)  # up a level
         for name in self.local_folders:
             tree.insert("", "end", iid="dir:" + name, text=name, image=self._folder_img)
-        for i, name in enumerate(self.local_files):
-            tree.insert("", "end", iid=str(i), text=name)
+        for i, r in enumerate(rows):
+            tree.insert("", "end", iid=str(i), text=r["name"],
+                        values=(fl.format_modified(r["modified"]), fl.format_kb(r["size"])))
         reselect = [str(i) for i, n in enumerate(self.local_files) if n in keep]
         if reselect:
             tree.selection_set(reselect)
+            tree.see(reselect[0])
         self._update_buttons()
-        return ok
+        self._update_preview()
+
+    def _update_preview(self):
+        """Pictures the selected design when exactly one file is selected in the folder; otherwise
+        there is no box and the buttons move back up."""
+        selection = self.local_tree.selection()
+        names = self._selected(self.local_tree, self.local_files)
+        if len(selection) != 1 or not names:
+            self._previewed = None
+            self.preview_box.grid_remove()
+            return
+        detail = next(d for d in self._local_details if d["name"] == names[0])
+        path = os.path.join(self._shown_folder, names[0])
+        key = (path, detail["size"], detail["modified"])
+        if key != self._previewed:
+            self._previewed = key
+            self.preview_var.set(preview.draw(self.preview_canvas, path, PREVIEW_W, PREVIEW_H))
+        self.preview_box.grid()
 
     def open_folder(self, path):
         """Show another folder (a subfolder or the one above) and remember it."""
@@ -485,10 +631,17 @@ class App:
 
         self._run(lambda progress: self.proto.list_machine_dir(ip), done)
 
-    def _show_machine_files(self, listing):
+    def _show_machine_files(self, listing, keep=()):
+        """Fills the right list in the chosen order; `keep` holds the stored names to select."""
         self.machine_files = listing
-        self.machine_rows = fl.machine_rows(listing)
-        self._fill(self.machine_tree, [(r["slot"], r["name"]) for r in self.machine_rows])
+        sort = self.settings["machineSort"]
+        self.machine_rows = fl.sort_rows(fl.machine_rows(listing), sort["column"], sort["descending"])
+        self._fill(self.machine_tree, [(r["slot"], r["name"], fl.format_modified(r["modified"]),
+                                        fl.format_kb(r["size"])) for r in self.machine_rows])
+        reselect = [str(i) for i, r in enumerate(self.machine_rows) if r["stored"] in keep]
+        if reselect:
+            self.machine_tree.selection_set(reselect)
+            self.machine_tree.see(reselect[0])
         self._update_buttons()
 
     # ---- the four buttons ----------------------------------------------------------------
@@ -505,6 +658,7 @@ class App:
         for btn, on in rules:
             btn.state(["!disabled"] if on else ["disabled"])
         self.rescan_btn.state(["!disabled"] if idle else ["disabled"])
+        self.update_btn.state(["!disabled"] if idle else ["disabled"])  # not in the middle of a copy
 
     def _dst_changed(self):
         self.settings["saveAsDst"] = bool(self.dst_var.get())
@@ -564,11 +718,6 @@ class App:
         folder = self._folder_path()
         ip = self.machine["ip"]
         log.info("copy to machine %s: %d file(s), %d already there", ip, len(to_send), len(skipped))
-        note = f"\n\n{len(skipped)} already on the machine will be skipped." if skipped else ""
-        if not messagebox.askyesno(APP_TITLE, f"Copy {len(to_send)} file(s) to "
-                                   f"{self._machine_label(self.machine)}?{note}", parent=self.root):
-            return
-
         verify = bool(self.verify_var.get())
 
         def work(progress):
@@ -750,6 +899,7 @@ def _mark_icon(root):
 
 def main():
     diagnostics.setup()
+    update.remove_replaced_copy()
     root = tk.Tk()
     icon = _window_icon(root)
     if icon is not None:
