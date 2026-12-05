@@ -1,0 +1,7 @@
+OpenDecoDesk Machine Files
+
+This program includes third-party software:
+
+- certifi (in the Windows download; Mozilla's list of root certificates, for the update button), version
+  2026.11.20, unchanged. Mozilla Public License 2.0: https://mozilla.org/MPL/2.0/
+  Source: https://github.com/certifi/python-certifi

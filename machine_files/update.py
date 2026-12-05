@@ -56,11 +56,28 @@ def asset_name(system=None, machine=None):
     return None
 
 
-def _open(url, timeout):
+def _context(system=None):
+    """What checks GitHub's certificate."""
+    system = system or sys.platform
     context = ssl.create_default_context()
+    # Python on Windows knows only the root certificates already in Windows' own store, and Windows adds
+    # many of them the first time something else needs one: on a fresh Windows, GitHub's can't be checked.
+    # So Windows builds also carry certifi's list (Mozilla's). A run from source may not have it.
+    if system == "win32":
+        try:
+            import certifi
+        except ImportError:
+            log.info("update: certifi isn't installed; only Windows' own root certificates are used")
+        else:
+            context.load_verify_locations(certifi.where())
     # A built Mac app's Python looks for certificates where only the build machine had them.
-    if sys.platform == "darwin" and os.path.exists("/etc/ssl/cert.pem"):
+    if system == "darwin" and os.path.exists("/etc/ssl/cert.pem"):
         context.load_verify_locations("/etc/ssl/cert.pem")
+    return context
+
+
+def _open(url, timeout):
+    context = _context()
     request = urllib.request.Request(url, headers={"User-Agent": "opendecodesk-updater"})
     return urllib.request.urlopen(request, timeout=timeout, context=context)
 
@@ -134,7 +151,17 @@ def running_copy(exe=None, system=None):
 
 def _can_replace(target):
     # A Mac runs a freshly downloaded app that hasn't been moved from a read-only stand-in ("translocation").
-    return "/AppTranslocation/" not in target and os.access(os.path.dirname(target), os.W_OK)
+    if "/AppTranslocation/" in target:
+        return False
+    # Tried, not asked: on Windows os.access says yes to any folder, Program Files included, and tempfile
+    # then goes on trying names there for as good as ever.
+    probe = os.path.join(os.path.dirname(target) or ".", ".opendecodesk-update-probe-" + os.urandom(6).hex())
+    try:
+        os.mkdir(probe)
+    except OSError:
+        return False
+    _remove(probe)
+    return True
 
 
 def _unzip_mac(archive, into):

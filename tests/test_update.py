@@ -4,6 +4,7 @@ import hashlib
 import io
 import json
 import os
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -124,6 +125,13 @@ class InstallTests(unittest.TestCase):
     def test_a_translocated_mac_app_isnt_replaced(self):
         self.assertFalse(update._can_replace("/private/var/folders/x/AppTranslocation/y/d/" + update.MAC_APP))
 
+    def test_a_folder_that_cant_be_written_isnt_replaced(self):
+        # As Program Files on Windows: os.access says yes, making anything there is refused.
+        with mock.patch.object(update.os, "mkdir", side_effect=PermissionError("denied")):
+            self.assertFalse(update._can_replace(self.exe))
+        self.assertTrue(update._can_replace(self.exe))
+        self.assertEqual(os.listdir(self.dir), ["Machine Files.exe"], "nothing left from the try")
+
     @unittest.skipUnless(sys.platform == "darwin", "unpacks with macOS's ditto")
     def test_mac_app_is_unpacked_and_swapped_in(self):
         def bundle(at, text):
@@ -149,6 +157,21 @@ class InstallTests(unittest.TestCase):
         update.remove_replaced_copy(exe=old, system="darwin", frozen=True)
         self.assertEqual(sorted(os.listdir(self.dir)), ["Machine Files.exe", "Renamed By Someone.app"],
                          "no old copy or half-made folder left")
+
+
+class CertificateTests(unittest.TestCase):
+    def test_windows_also_uses_the_list_the_build_carries(self):
+        theirs = mock.Mock()
+        theirs.where.return_value = "list.pem"
+        with mock.patch.dict(sys.modules, {"certifi": theirs}), mock.patch.object(update.ssl, "create_default_context") as made:
+            self.assertIs(update._context("win32"), made.return_value)
+        made.return_value.load_verify_locations.assert_called_once_with("list.pem")
+
+    def test_certificates_are_still_checked_without_certifi(self):
+        for system, modules in (("win32", {"certifi": None}), ("linux", {})):
+            with mock.patch.dict(sys.modules, modules):
+                context = update._context(system)
+            self.assertEqual((context.verify_mode, context.check_hostname), (ssl.CERT_REQUIRED, True))
 
 
 class LaunchTests(unittest.TestCase):
