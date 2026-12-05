@@ -24,6 +24,7 @@ log = logging.getLogger("machine_files.app")
 
 APP_TITLE = "OpenDecoDesk Machine Files"
 NAVY, GREY = "#1F2A44", "#6B7280"  # the OpenDecoDesk header's text
+ORANGE, ORANGE_DARK = "#C2410C", "#9A3412"  # the update button, and under the pointer; both carry white text
 WATCH_MS = 2000  # how often the folder is checked for new, changed or removed files
 PREVIEW_W, PREVIEW_H = 190, 160  # the picture of the selected design
 MID_W = 200  # the middle column, so showing the picture doesn't move the lists
@@ -187,7 +188,10 @@ class App:
         self.version_label.grid(row=0, column=3, padx=(12, 0))
         # At the right-hand end, and only once a newer release has been found.
         head.columnconfigure(4, weight=1)
-        self.update_btn = ttk.Button(head, command=self.install_update)
+        base_size = base["size"]
+        self._head_fonts.append(tkfont.Font(self.root, family=base["family"], weight="bold",
+                                            size=base_size + (2 if base_size > 0 else -2)))
+        self.update_btn = AccentButton(head, command=self.install_update, font=self._head_fonts[-1])
         self.update_btn.grid(row=0, column=5, sticky="e")
         self.update_btn.grid_remove()
 
@@ -326,7 +330,7 @@ class App:
 
     def _offer_update(self, info):
         self.available = info
-        self.update_btn.configure(text=f"Update to {info['version']}")
+        self.update_btn.configure(text=f"Click Here to Update to {info['version']}")
         self.update_btn.grid()
         self._update_buttons()
 
@@ -851,6 +855,46 @@ class App:
 
     def _save_settings(self):
         st.save(self.settings, self.settings_file)
+
+
+class AccentButton(tk.Label):
+    """A solid orange button with white text, for the one thing that mustn't be missed. Drawn from a
+    label: a Mac's own buttons (ttk or tk) can't be coloured. Works like a ttk button: click, or Tab to
+    it and press Space or Return; state() and instate() disable it."""
+
+    def __init__(self, parent, command, **kw):
+        super().__init__(parent, background=ORANGE, foreground="white", padx=18, pady=8, cursor="hand2",
+                         takefocus=True, highlightthickness=2, highlightcolor=NAVY,
+                         highlightbackground=ORANGE, **kw)
+        self._command = command
+        self._disabled = False
+        self.bind("<Enter>", lambda e: self._paint(ORANGE_DARK))
+        self.bind("<Leave>", lambda e: self._paint(ORANGE))
+        for event in ("<ButtonRelease-1>", "<Return>", "<space>"):
+            self.bind(event, self._activated)
+
+    def _activated(self, event):
+        # A press dragged off the button before letting go doesn't count.
+        if event.type == tk.EventType.ButtonRelease and not (
+                0 <= event.x < self.winfo_width() and 0 <= event.y < self.winfo_height()):
+            return
+        self.invoke()
+
+    def _paint(self, colour):
+        colour = GREY if self._disabled else colour
+        self.configure(background=colour, highlightbackground=colour)
+
+    def invoke(self):
+        if not self._disabled:
+            self._command()
+
+    def state(self, flags):
+        self._disabled = "disabled" in flags
+        self.configure(cursor="" if self._disabled else "hand2")
+        self._paint(ORANGE)
+
+    def instate(self, flags):
+        return all(self._disabled == (f == "disabled") for f in flags)
 
 
 def _up_icon(root):

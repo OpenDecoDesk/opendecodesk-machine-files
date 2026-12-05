@@ -695,7 +695,9 @@ class AppTests(unittest.TestCase):
         time.sleep(0.1)
         self.root.update()
         self.assertEqual(app.update_btn.winfo_manager(), "grid")
-        self.assertEqual(app.update_btn.cget("text"), "Update to 2026.12.05.01")
+        self.assertEqual(app.update_btn.cget("text"), "Click Here to Update to 2026.12.05.01")
+        self.assertEqual((str(app.update_btn.cget("background")), str(app.update_btn.cget("foreground"))),
+                         (self.app_mod.ORANGE, "white"), "stands out from the window")
         with mock.patch.object(app, "quit", side_effect=lambda: calls.append("quit")):
             app.update_btn.invoke()
             self.settle(app)
@@ -730,6 +732,26 @@ class AppTests(unittest.TestCase):
         self.assertIn("didn't match", err.call_args[0][1])
         self.assertFalse(quit_.called)
         self.assertTrue(self.enabled(app.update_btn), "can be tried again")
+
+    def test_the_update_button_clicks_like_a_button_and_greys_when_disabled(self):
+        pressed = []
+        button = self.app_mod.AccentButton(self.root, command=lambda: pressed.append(1), text="Go")
+        self.addCleanup(button.destroy)
+        button.grid(row=9, column=0)
+        self.root.update()
+        click = lambda x: button._activated(mock.Mock(type=tk.EventType.ButtonRelease, x=x, y=3))
+        click(3)
+        click(-20)  # dragged off before letting go
+        button._activated(mock.Mock(type=tk.EventType.KeyPress))
+        self.assertEqual(len(pressed), 2)
+        button.state(["disabled"])
+        button.invoke()
+        click(3)
+        self.assertEqual(len(pressed), 2)
+        self.assertTrue(button.instate(["disabled"]))
+        self.assertEqual(str(button.cget("background")), self.app_mod.GREY)
+        button.state(["!disabled"])
+        self.assertEqual(str(button.cget("background")), self.app_mod.ORANGE)
 
     def test_remembers_folder_and_machine_by_mac(self):
         fake = FakeMachines([MACHINE_A, MACHINE_B])
