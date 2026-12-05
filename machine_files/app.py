@@ -9,11 +9,11 @@ import sys
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
-from tkinter import font as tkfont
 
 from . import __version__
 from . import diagnostics
 from . import files as fl
+from . import look
 from . import preview
 from . import protocol
 from . import settings as st
@@ -23,12 +23,10 @@ from . import update
 log = logging.getLogger("machine_files.app")
 
 APP_TITLE = "OpenDecoDesk Machine Files"
-NAVY, GREY = "#1F2A44", "#6B7280"  # the OpenDecoDesk header's text
-ORANGE, ORANGE_DARK = "#C2410C", "#9A3412"  # the update button, and under the pointer; both carry white text
 WATCH_MS = 2000  # how often the folder is checked for new, changed or removed files
 PREVIEW_W, PREVIEW_H = 190, 160  # the picture of the selected design
 MID_W = 200  # the middle column, so showing the picture doesn't move the lists
-HEADINGS = {"slot": "Slot", "name": "Name", "modified": "Modified", "size": "Size (KB)"}
+HEADINGS = {"slot": "SLOT", "name": "NAME", "modified": "MODIFIED", "size": "SIZE (KB)"}
 # The direction a column starts in when first clicked: newest and biggest first.
 DESCENDING_FIRST = ("modified", "size")
 
@@ -57,7 +55,8 @@ class App:
         self._watch_ms = watch_ms
 
         root.title(f"{APP_TITLE} {self.version}")
-        root.minsize(1000, 560)
+        root.minsize(1280, 640)
+        look.apply(root)
         self._build()
         self._poll_id = root.after(60, self._poll)
         self._watch_id = root.after(self._watch_ms, self._watch_folder) if self._watch_ms else None
@@ -77,8 +76,7 @@ class App:
     # ---- layout --------------------------------------------------------------------------
     def _build(self):
         self._build_header()
-        ttk.Separator(self.root, orient="horizontal").grid(row=1, column=0, sticky="ew")
-        outer = ttk.Frame(self.root, padding=10)
+        outer = ttk.Frame(self.root, padding=(24, 16, 24, 14))
         outer.grid(row=2, column=0, sticky="nsew")
         self.root.columnconfigure(0, weight=1)
         self.root.rowconfigure(2, weight=1)
@@ -88,7 +86,7 @@ class App:
 
         # Left: folder path + folder button, then the folder's .dst / .dsb files.
         top_left = ttk.Frame(outer)
-        top_left.grid(row=0, column=0, sticky="ew", pady=(0, 6))
+        top_left.grid(row=0, column=0, sticky="ew", pady=(0, 10))
         top_left.columnconfigure(0, weight=1)
         self.folder_var = tk.StringVar()
         self.folder_entry = ttk.Entry(top_left, textvariable=self.folder_var)
@@ -102,7 +100,7 @@ class App:
         self.folder_refresh_btn.grid(row=0, column=2, padx=(4, 0))
         self._up_img = _up_icon(self.root)
 
-        self.local_tree = self._tree(outer, [("modified", 125, "w"), ("size", 70, "e")], tree_column=240,
+        self.local_tree = self._tree(outer, [("modified", 150, "w"), ("size", 100, "e")], tree_column=230,
                                      sort_key="localSort")
         self.local_tree.master.grid(row=1, column=0, sticky="nsew")
         self.local_folders = []     # subfolders shown at the top of the left list
@@ -111,17 +109,17 @@ class App:
         self.local_tree.bind("<BackSpace>", lambda e: self.folder_up())
 
         # Middle: the selected design's picture (when just one is selected) above the four copy buttons.
-        mid = ttk.Frame(outer, padding=(10, 0))
+        mid = ttk.Frame(outer, padding=(16, 0))
         mid.grid(row=1, column=1, sticky="ns")
         mid.columnconfigure(0, minsize=MID_W)
         mid.rowconfigure(0, weight=1)
         mid.rowconfigure(8, weight=1)
         self.preview_box = ttk.Frame(mid)
-        self.preview_canvas = tk.Canvas(self.preview_box, width=PREVIEW_W, height=PREVIEW_H, background="white",
-                                        highlightthickness=1, highlightbackground="#C7CBD1")
+        self.preview_canvas = tk.Canvas(self.preview_box, width=PREVIEW_W, height=PREVIEW_H, background=look.SURFACE,
+                                        highlightthickness=1, highlightbackground=look.BORDER)
         self.preview_canvas.grid(row=0, column=0)
         self.preview_var = tk.StringVar()
-        ttk.Label(self.preview_box, textvariable=self.preview_var, foreground=GREY, justify="center",
+        ttk.Label(self.preview_box, textvariable=self.preview_var, style="Muted.TLabel", justify="center",
                   anchor="center", wraplength=PREVIEW_W).grid(row=1, column=0, sticky="ew", pady=(2, 0))
         self.preview_box.grid(row=1, column=0, pady=(0, 6))
         self.preview_box.grid_remove()
@@ -130,7 +128,7 @@ class App:
         self.btn_sel_to = ttk.Button(mid, text="Copy selected  ▶", command=self.copy_selected_to_machine)
         self.btn_all_to = ttk.Button(mid, text="Copy all  ▶▶", command=self.copy_all_to_machine)
         for i, b in enumerate((self.btn_all_from, self.btn_sel_from, self.btn_sel_to, self.btn_all_to)):
-            b.grid(row=i + 2, column=0, sticky="ew", pady=4)
+            b.grid(row=i + 2, column=0, sticky="ew", pady=5)
         # Read each file back after copying and check it: to the machine, the same stitches (the machine
         # stores designs in its own format, so the bytes always change); from it, the same bytes.
         self.verify_var = tk.BooleanVar(value=bool(self.settings.get("verifyAfterCopy", True)))
@@ -146,7 +144,7 @@ class App:
 
         # Right: machine picker + rescan, then the machine's files (slot, name).
         top_right = ttk.Frame(outer)
-        top_right.grid(row=0, column=2, sticky="ew", pady=(0, 6))
+        top_right.grid(row=0, column=2, sticky="ew", pady=(0, 10))
         top_right.columnconfigure(0, weight=1)
         self.machine_var = tk.StringVar()
         self.machine_combo = ttk.Combobox(top_right, textvariable=self.machine_var, state="readonly")
@@ -155,43 +153,27 @@ class App:
         self.rescan_btn = ttk.Button(top_right, text="↻", width=3, command=self.scan)
         self.rescan_btn.grid(row=0, column=1, padx=(6, 0))
 
-        self.machine_tree = self._tree(outer, [("slot", 55, "e"), ("name", 160, "w"), ("modified", 125, "w"),
-                                               ("size", 70, "e")], sort_key="machineSort")
+        self.machine_tree = self._tree(outer, [("slot", 70, "e"), ("name", 160, "w"), ("modified", 150, "w"),
+                                               ("size", 100, "e")], sort_key="machineSort")
         self.machine_tree.master.grid(row=1, column=2, sticky="nsew")
 
         self.status_var = tk.StringVar(value="")
         # width=1 and wrapping to the space it gets: a long message must not widen the folder's list.
-        self.status_label = ttk.Label(outer, textvariable=self.status_var, anchor="w", width=1)
-        self.status_label.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        self.status_label = ttk.Label(outer, textvariable=self.status_var, anchor="w", width=1, style="Muted.TLabel")
+        self.status_label.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(12, 0))
         self.status_label.bind("<Configure>", lambda e: e.widget.configure(wraplength=e.width))
         self.diag_btn = ttk.Button(outer, text="Save diagnostics…", command=self.save_diagnostics)
-        self.diag_btn.grid(row=2, column=2, sticky="e", pady=(8, 0))
+        self.diag_btn.grid(row=2, column=2, sticky="e", pady=(12, 0))
 
         self.local_tree.bind("<<TreeviewSelect>>", lambda e: (self._update_buttons(), self._update_preview()))
         self.machine_tree.bind("<<TreeviewSelect>>", lambda e: self._update_buttons())
 
     def _build_header(self):
         """The row at the top, the same in every OpenDecoDesk app: the mark, the app's name, its version."""
-        head = ttk.Frame(self.root, padding=(10, 8))
-        head.grid(row=0, column=0, sticky="ew")
         self._mark_img = _mark_icon(self.root)
-        if self._mark_img is not None:
-            ttk.Label(head, image=self._mark_img).grid(row=0, column=0, padx=(0, 8))
-        base = tkfont.nametofont("TkDefaultFont").actual()
-        size = base["size"] + (2 if base["size"] > 0 else -2)  # a negative size is in pixels
-        self._head_fonts = [tkfont.Font(self.root, family=base["family"], size=size, weight="bold"),
-                            tkfont.Font(self.root, family=base["family"], size=size),
-                            tkfont.Font(self.root, family=base["family"], size=base["size"])]
-        ttk.Label(head, text="OpenDecoDesk", font=self._head_fonts[0], foreground=NAVY).grid(row=0, column=1)
-        ttk.Label(head, text=" Machine Files", font=self._head_fonts[1], foreground=NAVY).grid(row=0, column=2)
-        self.version_label = ttk.Label(head, text=self.version, font=self._head_fonts[2], foreground=GREY)
-        self.version_label.grid(row=0, column=3, padx=(12, 0))
+        head, self.version_label = look.header(self.root, "Machine Files", self.version, self._mark_img)
         # At the right-hand end, and only once a newer release has been found.
-        head.columnconfigure(4, weight=1)
-        base_size = base["size"]
-        self._head_fonts.append(tkfont.Font(self.root, family=base["family"], weight="bold",
-                                            size=base_size + (2 if base_size > 0 else -2)))
-        self.update_btn = AccentButton(head, command=self.install_update, font=self._head_fonts[-1])
+        self.update_btn = look.AccentButton(head, command=self.install_update, font=self.root._look_fonts["update"])
         self.update_btn.grid(row=0, column=5, sticky="e")
         self.update_btn.grid_remove()
 
@@ -855,46 +837,6 @@ class App:
 
     def _save_settings(self):
         st.save(self.settings, self.settings_file)
-
-
-class AccentButton(tk.Label):
-    """A solid orange button with white text, for the one thing that mustn't be missed. Drawn from a
-    label: a Mac's own buttons (ttk or tk) can't be coloured. Works like a ttk button: click, or Tab to
-    it and press Space or Return; state() and instate() disable it."""
-
-    def __init__(self, parent, command, **kw):
-        super().__init__(parent, background=ORANGE, foreground="white", padx=18, pady=8, cursor="hand2",
-                         takefocus=True, highlightthickness=2, highlightcolor=NAVY,
-                         highlightbackground=ORANGE, **kw)
-        self._command = command
-        self._disabled = False
-        self.bind("<Enter>", lambda e: self._paint(ORANGE_DARK))
-        self.bind("<Leave>", lambda e: self._paint(ORANGE))
-        for event in ("<ButtonRelease-1>", "<Return>", "<space>"):
-            self.bind(event, self._activated)
-
-    def _activated(self, event):
-        # A press dragged off the button before letting go doesn't count.
-        if event.type == tk.EventType.ButtonRelease and not (
-                0 <= event.x < self.winfo_width() and 0 <= event.y < self.winfo_height()):
-            return
-        self.invoke()
-
-    def _paint(self, colour):
-        colour = GREY if self._disabled else colour
-        self.configure(background=colour, highlightbackground=colour)
-
-    def invoke(self):
-        if not self._disabled:
-            self._command()
-
-    def state(self, flags):
-        self._disabled = "disabled" in flags
-        self.configure(cursor="" if self._disabled else "hand2")
-        self._paint(ORANGE)
-
-    def instate(self, flags):
-        return all(self._disabled == (f == "disabled") for f in flags)
 
 
 def _up_icon(root):

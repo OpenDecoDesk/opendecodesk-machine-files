@@ -110,7 +110,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > notes.md <<'NOTES'
-          **New:** the update button is now bright orange, so it's hard to miss, and says **`Click Here to Update to <version>`**.
+          **New:** a new look, the same as OpenDecoDesk Stitch Analyzer and Thread Charts.
 
           Copy embroidery designs between a folder on your computer and a SmartStitch embroidery machine on your network.
 
