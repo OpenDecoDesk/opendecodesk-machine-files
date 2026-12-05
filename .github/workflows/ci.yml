@@ -110,7 +110,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > notes.md <<'NOTES'
-          **New:** both file lists show modified date and size in KB and sort by any column, and remember how you sorted them. A selected design is drawn above the copy buttons. Copying to a machine no longer asks first. When a newer release is out, **Update to <version>** appears at the top right: click it to download, install and start it. (This is the first release that can do that, so download this one by hand.)
+          **New:** the update button is now bright orange, so it's hard to miss, and says **`Click Here to Update to <version>`**.
 
           Copy embroidery designs between a folder on your computer and a SmartStitch embroidery machine on your network.
 
