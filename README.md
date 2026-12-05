@@ -7,13 +7,21 @@ install besides the app itself.
 ![The Machine Files window: a folder of designs on the left, a machine's files on the right, the copy buttons between](docs/screenshot.png)
 
 - **Left:** a folder (type a path and press Enter, or click the folder button). Only `.dst` and `.dsb` files are
-  listed. The list updates by itself when files are added, changed or removed (checked every 2 seconds);
+  listed, with their name, modified date and size in KB — newest first until you pick another order. This list
+  keeps its width; widening the window widens the machine's. The list updates by itself when files are added, changed or removed (checked every 2 seconds);
   ↻ beside the folder button reads it again straight away. The list starts with `..` (up a level) and the
   subfolders, then the design files: double-click `..` or a folder (or press Enter) to go there;
   Backspace also goes up.
 - **Right:** the machines found on the network (↻ scans again) and the files on the one picked —
-  its slot number and name.
-- **The four buttons:** copy everything, or just the selected files, in either direction. A file
+  slot number, name, modified date and size in KB as the machine lists them (its size is for its own stored
+  form of the design, so it differs from the file on your computer). In name order until you pick another.
+- **Sorting:** click any column heading in either list; click it again to reverse. Both lists' orders are
+  remembered.
+- **Preview:** select one design in the folder and it's drawn above the copy buttons, with its size, stitch
+  count and number of colours. The files carry no thread colours, so the colours drawn only show where one
+  block ends and the next begins.
+- **The four buttons:** copy everything, or just the selected files, in either direction, straight away
+  (there's no "are you sure?"). A file
   that's already on the other side is skipped, never overwritten: on the machine, by name (ignoring
   the extension and the machine's slot number); in the folder, by name *in the format being saved* —
   with Save as .DST on, a `LOGO.DSB` already there doesn't stop `LOGO.DST` being made.
@@ -26,8 +34,16 @@ install besides the app itself.
   `.DST` instead of the machine's `.DSB` — the same stitches, with every needle change or stop as a
   colour change (how a `.DST` tells a machine to pause). Long moves are split into jumps; trims, which a
   `.DST` can't hold, are dropped. With Verify on, each `.DST` is checked against the machine's copy.
-- It remembers the last folder, the machine and the two tick boxes. The machine is remembered by its
+- It remembers the last folder, the machine, the two tick boxes and the lists' sorting. The machine is remembered by its
   network card's MAC address, so it's still picked when its IP address changes.
+
+### Updates
+When a released build opens, it asks GitHub whether this project has a newer release (that request is all it
+sends; nothing about you, your files or your machines). If there is one, **Update to <version>** appears at the
+top right. Clicking it downloads the release, checks it against the size and SHA-256 GitHub lists, puts it in
+place of the copy you're running, starts it and closes the old one. If the app's folder can't be written to, the
+new version is saved in Downloads instead and the app tells you where. A run from source (`dev`) doesn't check.
+On macOS, you may be asked again to let the new version find devices on your local network.
 
 ### What works today
 | | |
@@ -55,8 +71,8 @@ address of the computer's networks and keeps the ones that answer like a machine
 firewall that drops the scan's replies; it takes a few seconds. If that finds nothing either:
 Click **Save diagnostics…** (bottom right) and send the file it saves. It holds the app's version, this
 computer's network addresses, where the scan was sent and what came back, and on Windows the network
-type (Public / Private), the firewall's state and any firewall rule for this app — nothing is sent
-anywhere by the app itself. The usual causes: the computer isn't on the machines' network (e.g. a remote
+type (Public / Private), the firewall's state and any firewall rule for this app — the report isn't
+sent anywhere by the app. The usual causes: the computer isn't on the machines' network (e.g. a remote
 PC reached over Remote Desktop), or a firewall blocks the machines' replies. The vendor's app can stay
 open: this one uses its own port for the replies.
 

@@ -1,5 +1,6 @@
 """Pure file-list logic for the two panes — no Tk, no network."""
 
+import datetime
 import os
 import re
 
@@ -9,11 +10,23 @@ DESIGN_EXTS = (".dst", ".dsb")
 def list_design_files(folder):
     """The .dst / .dsb files directly in `folder` (any case), sorted by name. Raises OSError if
     the folder can't be read."""
-    names = []
+    return sorted((d["name"] for d in design_details(folder)), key=str.lower)
+
+
+def design_details(folder):
+    """The .dst / .dsb files directly in `folder` as [{name, size, modified}] (bytes; seconds since
+    1970), in no particular order. A file that vanishes while being looked at has None for both.
+    Raises OSError if the folder can't be read."""
+    out = []
     for entry in os.scandir(folder):
-        if entry.is_file() and os.path.splitext(entry.name)[1].lower() in DESIGN_EXTS:
-            names.append(entry.name)
-    return sorted(names, key=str.lower)
+        if os.path.splitext(entry.name)[1].lower() in DESIGN_EXTS and entry.is_file():
+            try:
+                info = entry.stat()
+                size, modified = info.st_size, info.st_mtime
+            except OSError:
+                size = modified = None
+            out.append({"name": entry.name, "size": size, "modified": modified})
+    return out
 
 
 # Folders that aren't somewhere to keep designs: hidden ones, and Windows' own on every drive.
@@ -83,12 +96,80 @@ def machine_slot_and_name(stored_name, position):
 
 
 def machine_rows(files):
-    """The machine listing as [{slot, name, stored}] sorted by slot."""
+    """The machine listing as [{slot, name, stored, size, modified}] sorted by slot."""
     rows = []
     for i, f in enumerate(files):
         slot, name = machine_slot_and_name(f.get("name", ""), i)
-        rows.append({"slot": slot, "name": name, "stored": f.get("name", "")})
+        rows.append({"slot": slot, "name": name, "stored": f.get("name", ""),
+                     "size": f.get("size"), "modified": f.get("modified")})
     return sorted(rows, key=lambda r: (r["slot"], r["name"].lower()))
+
+
+# ---- sizes, dates and sorting --------------------------------------------------------
+
+
+def _number(value):
+    try:
+        return None if value is None or isinstance(value, bool) else float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def format_kb(size):
+    """A size in bytes as KB with one decimal ("12.4"); "" if unknown."""
+    n = _number(size)
+    return "" if n is None else f"{n / 1024:,.1f}"
+
+
+def _parse_date(value):
+    """(datetime, has a time of day) from seconds since 1970 or a year-first date string
+    ("2026-10-01", "2026/10/01 14:30:05", "20261001143005"); None if it's neither."""
+    if value is None or isinstance(value, bool):
+        return None
+    text = str(value).strip()
+    try:
+        if isinstance(value, (int, float)) or re.fullmatch(r"\d{9,10}", text):
+            seconds = float(value)
+            return (datetime.datetime.fromtimestamp(seconds), True) if seconds > 0 else None
+        m = re.match(r"(\d{4})[-/.]?(\d\d?)[-/.]?(\d\d?)(?:[ T_-]*(\d\d?):?(\d\d)(?::?(\d\d))?)?", text)
+        if not m:
+            return None
+        parts = [int(g or 0) for g in m.groups()]
+        return datetime.datetime(*parts), m.group(4) is not None
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
+def format_modified(value):
+    """A modified date as "2026-10-01 14:30" (just the day if there's no time). Something that isn't
+    recognised is shown as it came; "" if there is nothing."""
+    parsed = _parse_date(value)
+    if parsed is None:
+        return "" if value is None else str(value)
+    when, has_time = parsed
+    return when.strftime("%Y-%m-%d %H:%M" if has_time else "%Y-%m-%d")
+
+
+def _sort_value(row, column):
+    if column == "size":
+        return _number(row.get("size"))
+    if column == "modified":
+        parsed = _parse_date(row.get("modified"))
+        if parsed:
+            return parsed[0].isoformat()
+        return str(row.get("modified") or "") or None
+    if column == "slot":
+        return row.get("slot")
+    return str(row.get("name", "")).lower()
+
+
+def sort_rows(rows, column, descending=False):
+    """`rows` (dicts) in order of `column`: "name", "modified", "size" or "slot". Equal values stay
+    in name order, and rows without a value go last in either direction."""
+    by_name = sorted(rows, key=lambda r: (str(r.get("name", "")).lower(), r.get("slot") or 0))
+    known = [r for r in by_name if _sort_value(r, column) is not None]
+    unknown = [r for r in by_name if _sort_value(r, column) is None]
+    return sorted(known, key=lambda r: _sort_value(r, column), reverse=descending) + unknown
 
 
 def newest_stored_for(sent_name, machine_files):

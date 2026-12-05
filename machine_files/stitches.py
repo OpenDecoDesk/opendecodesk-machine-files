@@ -25,7 +25,11 @@ def _from_base64_if_needed(data):
 
 
 def parse_dst(data):
-    """Tajima .dst: 512-byte header, then 3-byte records (dx / dy in the standard bit layout; end =
+    return _summary(_dst_moves(data))
+
+
+def _dst_moves(data):
+    """Every needle move as (x, y, is a jump, colour block). Tajima .dst: 512-byte header, then 3-byte records (dx / dy in the standard bit layout; end =
     b2&0xF3==0xF3, colour change = b2&0xC3==0xC3, jump = b2&0x83==0x83)."""
     data = _from_base64_if_needed(bytes(data))
     if len(data) < 512:
@@ -48,11 +52,15 @@ def parse_dst(data):
             color += 1
             continue
         moves.append((x, y, b2 & 0x83 == 0x83, color))
-    return _summary(moves)
+    return moves
 
 
 def parse_dsb(data):
-    """Barudan .dsb: the same 512-byte header, then records of a control byte, Y, X (whole steps, sign in
+    return _summary(_dsb_moves(data))
+
+
+def _dsb_moves(data):
+    """Every needle move as (x, y, is a jump, colour block). Barudan .dsb: the same 512-byte header, then records of a control byte, Y, X (whole steps, sign in
     the control byte: 0x40 → Y negative, 0x20 → X negative). Control low 5 bits: 0 stitch, 1 jump,
     7 trim, 8 stop, 9–23 needle change, 24 end — the top bits vary (0xE8 and 0x88 are both a stop; the
     machines write 0x88), so only the low 5 bits are read. Needle changes and stops both start a new
@@ -84,7 +92,7 @@ def parse_dsb(data):
                 block_stitched = False
             continue
         break
-    return _summary(moves)
+    return moves
 
 
 def _summary(moves):
@@ -103,13 +111,38 @@ def _summary(moves):
             "size": (max(xs) - min(xs), max(ys) - min(ys))}
 
 
-def parse(data, name):
+def _moves(data, name):
     ext = str(name).lower().rsplit(".", 1)[-1]
     if ext == "dsb":
-        return parse_dsb(data)
+        return _dsb_moves(data)
     if ext == "dst":
-        return parse_dst(data)
-    raise ValueError(f"Can't read {name}: only .DST and .DSB files can be compared.")
+        return _dst_moves(data)
+    raise ValueError(f"Can't read {name}: only .DST and .DSB files can be read.")
+
+
+def parse(data, name):
+    return _summary(_moves(data, name))
+
+
+def drawing(data, name):
+    """What a picture of the design needs: parse()'s result, plus "lines": [(colour block, [(x, y), …])],
+    each a run of thread sewn without a jump or colour change (y grows upwards)."""
+    moves = _moves(data, name)
+    out = _summary(moves)
+    lines, run, order = [], None, {}
+    last = (0, 0)
+    for x, y, jump, color in moves:
+        if jump:
+            run = None
+        else:
+            block = order.setdefault(color, len(order))
+            if run is None or run[0] != block:
+                run = (block, [last])
+                lines.append(run)
+            run[1].append((x, y))
+        last = (x, y)
+    out["lines"] = lines
+    return out
 
 
 def compare(sent, sent_name, returned, returned_name="returned.DSB"):
