@@ -17,7 +17,7 @@ except Exception:  # no Tk in this Python, or no display
     _ROOT = None
     HAVE_TK = False
 
-from machine_files import protocol
+from machine_files import look, protocol
 
 MACHINE_A = {"ip": "10.0.0.5", "mac": "AA:AA:AA:AA:AA:01", "model": "1201plus", "firmware": "JD1"}
 MACHINE_B = {"ip": "10.0.0.9", "mac": "AA:AA:AA:AA:AA:02", "model": "1501ultra", "firmware": "HH1"}
@@ -572,7 +572,7 @@ class AppTests(unittest.TestCase):
         app.load_folder()
         tree = app.local_tree
         self.assertEqual(app.local_files, ["CAP.dsb", "LOGO.DST", "BIG.DST"], "newest first by default")
-        self.assertEqual(tree.heading("modified")["text"], "Modified ▼")
+        self.assertEqual(tree.heading("modified")["text"], "MODIFIED ▼")
         self.assertRegex(self.shown(tree)[0][1][0], r"^2023-11-1\d \d\d:\d\d$")
         self.assertEqual(self.shown(tree)[2][1][1], "5.0")
         tree.selection_set("2")  # BIG.DST
@@ -583,7 +583,7 @@ class AppTests(unittest.TestCase):
         self.assertEqual(app.local_files, ["BIG.DST", "CAP.dsb", "LOGO.DST"])
         app.sort_by(tree, "name")
         self.assertEqual(app.local_files, ["LOGO.DST", "CAP.dsb", "BIG.DST"])
-        self.assertEqual((tree.heading("#0")["text"], tree.heading("modified")["text"]), ("Name ▼", "Modified"))
+        self.assertEqual((tree.heading("#0")["text"], tree.heading("modified")["text"]), ("NAME ▼", "MODIFIED"))
 
     def test_machine_list_columns_and_sorting_are_remembered(self):
         fake = FakeMachines([MACHINE_A])
@@ -611,8 +611,8 @@ class AppTests(unittest.TestCase):
         app2 = self.make(fake, watch_ms=0)
         self.assertEqual(app2.settings["machineSort"], {"column": "size", "descending": False})
         self.assertEqual(app2.settings["localSort"], {"column": "size", "descending": True})
-        self.assertEqual(app2.machine_tree.heading("size")["text"], "Size (KB) ▲")
-        self.assertEqual(app2.local_tree.heading("size")["text"], "Size (KB) ▼")
+        self.assertEqual(app2.machine_tree.heading("size")["text"], "SIZE (KB) ▲")
+        self.assertEqual(app2.local_tree.heading("size")["text"], "SIZE (KB) ▼")
         self.assertEqual(names(app2), ["zeta", "Alpha", "mid"])
 
     def test_one_selected_design_is_pictured_above_the_buttons(self):
@@ -697,7 +697,7 @@ class AppTests(unittest.TestCase):
         self.assertEqual(app.update_btn.winfo_manager(), "grid")
         self.assertEqual(app.update_btn.cget("text"), "Click Here to Update to 2026.12.05.01")
         self.assertEqual((str(app.update_btn.cget("background")), str(app.update_btn.cget("foreground"))),
-                         (self.app_mod.ORANGE, "white"), "stands out from the window")
+                         (look.ORANGE, "white"), "stands out from the window")
         with mock.patch.object(app, "quit", side_effect=lambda: calls.append("quit")):
             app.update_btn.invoke()
             self.settle(app)
@@ -735,7 +735,7 @@ class AppTests(unittest.TestCase):
 
     def test_the_update_button_clicks_like_a_button_and_greys_when_disabled(self):
         pressed = []
-        button = self.app_mod.AccentButton(self.root, command=lambda: pressed.append(1), text="Go")
+        button = look.AccentButton(self.root, command=lambda: pressed.append(1), text="Go")
         self.addCleanup(button.destroy)
         button.grid(row=9, column=0)
         self.root.update()
@@ -749,9 +749,9 @@ class AppTests(unittest.TestCase):
         click(3)
         self.assertEqual(len(pressed), 2)
         self.assertTrue(button.instate(["disabled"]))
-        self.assertEqual(str(button.cget("background")), self.app_mod.GREY)
+        self.assertEqual(str(button.cget("background")), look.BRAND_MUTED)
         button.state(["!disabled"])
-        self.assertEqual(str(button.cget("background")), self.app_mod.ORANGE)
+        self.assertEqual(str(button.cget("background")), look.ORANGE)
 
     def test_remembers_folder_and_machine_by_mac(self):
         fake = FakeMachines([MACHINE_A, MACHINE_B])

@@ -1,10 +1,13 @@
-"""Updating the built app from the project's GitHub releases: is there a newer one, download it, put it
+"""Updating the built app from its GitHub releases: is there a newer one, download it, put it
 where this copy is, start it. No Tk.
 
 Only a release build does any of this (it has a date version; a run from source says "dev"). The one thing
 asked of the network when the app opens is GitHub's "latest release" for this project. Nothing is
 downloaded until the update button is clicked, and a download is only used if its size and SHA-256 match
 what GitHub lists for it.
+
+The same file is in every OpenDecoDesk desktop app (Machine Files, Thread Charts, Stitch Analyzer); only
+APP_NAME and REPO differ. Change them together.
 """
 
 import hashlib
@@ -20,14 +23,16 @@ import sys
 import tempfile
 import urllib.request
 
-log = logging.getLogger("machine_files.update")
-
+APP_NAME = "OpenDecoDesk Machine Files"
 REPO = "OpenDecoDesk/opendecodesk-machine-files"
+
+log = logging.getLogger(__name__)
 LATEST_URL = f"https://api.github.com/repos/{REPO}/releases/latest"
 DOWNLOAD_PREFIX = f"https://github.com/{REPO}/releases/download/"
-WINDOWS_ASSET = "OpenDecoDesk-Machine-Files-Windows.exe"
-MAC_ASSET = "OpenDecoDesk-Machine-Files-macOS-AppleSilicon.zip"
-MAC_APP = "OpenDecoDesk Machine Files.app"
+# The release's downloads, as CI names them.
+WINDOWS_ASSET = APP_NAME.replace(" ", "-") + "-Windows.exe"
+MAC_ASSET = APP_NAME.replace(" ", "-") + "-macOS-AppleSilicon.zip"
+MAC_APP = APP_NAME + ".app"
 OLD_SUFFIX = ".before-update"  # the replaced copy, removed the next time the app starts
 CHECK_TIMEOUT_SECONDS = 8
 DOWNLOAD_TIMEOUT_SECONDS = 30  # without any data arriving
@@ -56,7 +61,7 @@ def _open(url, timeout):
     # A built Mac app's Python looks for certificates where only the build machine had them.
     if sys.platform == "darwin" and os.path.exists("/etc/ssl/cert.pem"):
         context.load_verify_locations("/etc/ssl/cert.pem")
-    request = urllib.request.Request(url, headers={"User-Agent": "machine-files"})
+    request = urllib.request.Request(url, headers={"User-Agent": "opendecodesk-updater"})
     return urllib.request.urlopen(request, timeout=timeout, context=context)
 
 
@@ -152,7 +157,7 @@ def install(info, progress=None, exe=None, system=None, opener=_open, downloads=
         home = downloads or os.path.join(os.path.expanduser("~"), "Downloads")
     try:
         os.makedirs(home, exist_ok=True)
-        work = tempfile.mkdtemp(prefix=".machine-files-update-", dir=home)
+        work = tempfile.mkdtemp(prefix=".opendecodesk-update-", dir=home)
     except OSError as e:
         raise RuntimeError(f"Couldn't save the update in {home}: {e}")
     try:
