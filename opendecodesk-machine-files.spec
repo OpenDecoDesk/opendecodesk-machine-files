@@ -12,6 +12,9 @@ NAME = "OpenDecoDesk Machine Files"
 SHORT_VERSION, BUNDLE_VERSION = release_version.mac_versions(release_version.read())
 
 # icons/icon.png is the window's own icon and mark-*.png the header's (app.py); the .icns / .ico are the app's.
+if sys.platform == "win32":
+    import certifi  # noqa: F401  (the update check needs it: a Windows build without it must fail here)
+
 a = Analysis(["run.py"], pathex=["."], datas=[("icons/icon.png", "icons"), ("icons/mark-24.png", "icons"),
                                               ("icons/mark-48.png", "icons")])
 pyz = PYZ(a.pure)
