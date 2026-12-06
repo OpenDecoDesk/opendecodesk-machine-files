@@ -1,4 +1,4 @@
-"""Remembers the last folder, machine and list sorting between runs, in a small JSON file in the user's
+"""Remembers the last folder, machine and list sorting between runs, and whether to look for a newer release on start, in a small JSON file in the user's
 settings folder."""
 
 import json
@@ -22,7 +22,7 @@ def settings_path():
 
 
 def defaults():
-    return {"lastFolder": "", "lastMachine": None, "verifyAfterCopy": True, "saveAsDst": False,
+    return {"lastFolder": "", "lastMachine": None, "verifyAfterCopy": True, "saveAsDst": False, "checkUpdates": True,
             "localSort": {"column": "modified", "descending": True},
             "machineSort": {"column": "name", "descending": False}}
 
@@ -40,7 +40,7 @@ def load(path=None):
         return out
     if isinstance(saved.get("lastFolder"), str):
         out["lastFolder"] = saved["lastFolder"]
-    for key in ("verifyAfterCopy", "saveAsDst"):
+    for key in ("verifyAfterCopy", "saveAsDst", "checkUpdates"):
         if isinstance(saved.get(key), bool):
             out[key] = saved[key]
     for key, columns in SORT_COLUMNS.items():

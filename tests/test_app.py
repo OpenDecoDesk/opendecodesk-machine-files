@@ -18,6 +18,7 @@ except Exception:  # no Tk in this Python, or no display
     HAVE_TK = False
 
 from machine_files import look, protocol
+from machine_files import settings as st
 
 MACHINE_A = {"ip": "10.0.0.5", "mac": "AA:AA:AA:AA:AA:01", "model": "1201plus", "firmware": "JD1"}
 MACHINE_B = {"ip": "10.0.0.9", "mac": "AA:AA:AA:AA:AA:02", "model": "1501ultra", "firmware": "HH1"}
@@ -730,8 +731,42 @@ class AppTests(unittest.TestCase):
             app.update_btn.invoke()
             self.settle(app)
         self.assertIn("didn't match", err.call_args[0][1])
+        self.assertIn("antivirus", err.call_args[0][1], "says what may be blocking it")
+        self.assertIn("/releases/latest", err.call_args[0][1])
         self.assertFalse(quit_.called)
         self.assertTrue(self.enabled(app.update_btn), "can be tried again")
+
+    def test_the_startup_check_can_be_turned_off(self):
+        asked = []
+
+        class Updater:
+            def check(self, version):
+                asked.append(version)
+                return {"version": "2026.12.05.01"}
+
+        app = self.make(FakeMachines([MACHINE_A]), watch_ms=0, updater=Updater(), version="2026.11.01.01")
+        app._checker.join(5)
+        self.assertEqual(len(asked), 1, "on by default")
+        self.assertTrue(app.check_updates_var.get())
+        app.check_updates_chk.invoke()
+        self.assertFalse(st.load(self.settings_file)["checkUpdates"], "remembered")
+        self.close_window()
+        self.hide_window()
+
+        asked.clear()
+        app = self.make(FakeMachines([MACHINE_A]), watch_ms=0, updater=Updater(), version="2026.11.01.01")
+        self.root.update()
+        self.assertEqual(asked, [], "not asked at startup")
+        self.assertFalse(app.check_updates_var.get())
+        self.assertEqual(app.update_btn.winfo_manager(), "")
+        app.check_updates_chk.invoke()  # turned back on: asks now
+        app._checker.join(5)
+        self.settle(app)
+        time.sleep(0.1)
+        self.root.update()
+        self.assertEqual(len(asked), 1)
+        self.assertEqual(app.update_btn.winfo_manager(), "grid")
+        self.assertTrue(st.load(self.settings_file)["checkUpdates"])
 
     def test_the_update_button_clicks_like_a_button_and_greys_when_disabled(self):
         pressed = []
