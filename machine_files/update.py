@@ -38,6 +38,15 @@ CHECK_TIMEOUT_SECONDS = 8
 DOWNLOAD_TIMEOUT_SECONDS = 30  # without any data arriving
 MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024
 _DATE_VERSION = re.compile(r"(\d{4})\.(\d{2})\.(\d{2})\.(\d{2,})")
+RELEASES_PAGE = f"https://github.com/{REPO}/releases/latest"
+# Said after any failed update: antivirus is the usual reason a download can't be put in place or started.
+BLOCKED_HINT = ("If the update keeps failing, antivirus software may be blocking it. Pause it for a moment, try "
+                "the update again, then turn it back on. Or download the new version from " + RELEASES_PAGE)
+
+
+def failure_message(error):
+    """What a person is told when an update fails: why, then what may help."""
+    return f"{error}\n\n{BLOCKED_HINT}"
 
 
 def version_key(version):

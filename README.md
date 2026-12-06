@@ -46,6 +46,11 @@ folder can't be written to, the new version is saved in Downloads instead and th
 from source (`dev`) doesn't check. The first release with this has to be downloaded by hand; later ones update
 from the button. On macOS, you may be asked again to let the new version find devices on your local network.
 
+**Check for updates at startup**, the tick box beside it, turns that question off (it is on unless you
+untick it; ticking it again asks straight away). If an update fails, the message also says that antivirus
+software may be blocking it: pause it for a moment, try again, then turn it back on, or download the new
+version from the Releases page.
+
 ### What works today
 | | |
 |---|---|

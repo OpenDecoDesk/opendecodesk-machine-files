@@ -67,7 +67,8 @@ class App:
             self.folder_var.set(folder)
             self.load_folder()
         self._update_buttons()
-        self.check_for_update()
+        if self.settings.get("checkUpdates", True):
+            self.check_for_update()
         if scan_on_start:
             self.scan()
         elif self.settings.get("lastMachine"):
@@ -176,6 +177,11 @@ class App:
         self.update_btn = look.AccentButton(head, command=self.install_update, font=self.root._look_fonts["update"])
         self.update_btn.grid(row=0, column=5, sticky="e")
         self.update_btn.grid_remove()
+        # Whether the app asks GitHub for a newer release each time it opens; ticking it asks straight away.
+        self.check_updates_var = tk.BooleanVar(value=bool(self.settings.get("checkUpdates", True)))
+        self.check_updates_chk = ttk.Checkbutton(head, text="Check for updates at startup",
+                                                 variable=self.check_updates_var, command=self._check_updates_changed)
+        self.check_updates_chk.grid(row=0, column=6, sticky="e", padx=(16, 0))
 
     def _tree(self, parent, columns, sort_key, tree_column=None):
         """A list whose headings sort it. `columns` are (key, width, anchor); `tree_column` (a width)
@@ -310,6 +316,14 @@ class App:
         self._checker = threading.Thread(target=target, daemon=True)
         self._checker.start()
 
+    def _check_updates_changed(self):
+        on = bool(self.check_updates_var.get())
+        self.settings["checkUpdates"] = on
+        self._save_settings()
+        log.info("check for updates at startup: %s", "on" if on else "off")
+        if on and not self.available:
+            self.check_for_update()
+
     def _offer_update(self, info):
         self.available = info
         self.update_btn.configure(text=f"Click Here to Update to {info['version']}")
@@ -325,7 +339,7 @@ class App:
 
         def done(result, error):
             if error:
-                self._error("Update", error)
+                self._error("Update", update.failure_message(error))
                 return
             path, replaced = result
             if not replaced:
@@ -334,7 +348,7 @@ class App:
             try:
                 updater.launch(path)
             except RuntimeError as e:
-                self._error("Update", e)
+                self._error("Update", update.failure_message(e))
                 return
             self.root.after_idle(self.quit)
 

@@ -212,7 +212,7 @@ class SettingsTests(unittest.TestCase):
             path = os.path.join(d, "nested", "settings.json")
             data = {"lastFolder": "/designs",
                     "lastMachine": {"mac": "AA:BB:CC:DD:EE:FF", "ip": "192.168.1.40", "model": "1501ultra"},
-                    "verifyAfterCopy": False, "saveAsDst": True,
+                    "verifyAfterCopy": False, "saveAsDst": True, "checkUpdates": False,
                     "localSort": {"column": "size", "descending": False},
                     "machineSort": {"column": "slot", "descending": True}}
             self.assertTrue(st.save(data, path))
@@ -229,6 +229,14 @@ class SettingsTests(unittest.TestCase):
                 json.dump({"lastFolder": 5, "lastMachine": {"mac": "x"}, "localSort": {"column": "slot", "descending": True},
                            "machineSort": {"column": "name", "descending": "yes"}}, fh)
             self.assertEqual(st.load(bad), st.defaults())
+
+    def test_checks_for_updates_unless_turned_off(self):
+        self.assertTrue(st.defaults()["checkUpdates"])
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "settings.json")
+            with open(path, "w") as fh:
+                json.dump({"checkUpdates": "no"}, fh)
+            self.assertTrue(st.load(path)["checkUpdates"], "only a true/false counts")
 
 
 if __name__ == "__main__":

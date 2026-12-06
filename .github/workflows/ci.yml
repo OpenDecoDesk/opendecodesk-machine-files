@@ -113,7 +113,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > notes.md <<'NOTES'
-          **New:** Windows: the update check works on a new Windows installation, where it couldn't verify GitHub's certificate and no update button appeared; get this release by hand if yours is one of those. A copy kept in a folder it can't change, such as Program Files, puts a new version in your Downloads folder instead.
+          **New:** a **Check for updates at startup** tick box at the top right (on unless you untick it), and a failed update now says that antivirus software may be blocking it and what to do.
 
           Copy embroidery designs between a folder on your computer and a SmartStitch embroidery machine on your network.
 
