@@ -116,8 +116,7 @@ bar and at the top of the window; a run from source or a build that isn't a rele
 
 ## Build the apps yourself
 ```bash
-python3 -m pip install pyinstaller
-# on Windows also: python -m pip install certifi
+python3 -m pip install --require-hashes -r build-requirements.txt
 pyinstaller --noconfirm opendecodesk-machine-files.spec
 ```
 A build made this way says `dev` for its version; only a release from CI carries a date version.

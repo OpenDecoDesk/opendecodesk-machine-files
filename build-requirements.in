@@ -1,0 +1,3 @@
+# The build's own packages (see build-requirements.txt).
+pyinstaller==6.11.1
+certifi==2026.11.20
